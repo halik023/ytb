@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phát video YouTube</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Arial, Helvetica, sans-serif;
+      background: #0f1117;
+      color: #f5f5f7;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+
+    main { width: min(100%, 1280px); }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(28px, 5vw, 42px);
+      letter-spacing: -0.04em;
+    }
+
+    p { margin: 0 0 28px; color: #a9abb5; line-height: 1.5; }
+
+    form { display: flex; gap: 12px; margin-bottom: 12px; }
+
+    input {
+      flex: 1;
+      min-width: 0;
+      padding: 16px 18px;
+      border: 1px solid #383b46;
+      border-radius: 12px;
+      outline: none;
+      background: #1b1e27;
+      color: inherit;
+      font: inherit;
+    }
+
+    input:focus { border-color: #ff4d4d; }
+    input::placeholder { color: #777b89; }
+
+    button {
+      padding: 16px 24px;
+      border: 0;
+      border-radius: 12px;
+      background: #ff3b3b;
+      color: white;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { background: #e52f2f; }
+    button:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+    button:disabled { background: #454954; color: #a9abb5; cursor: not-allowed; }
+
+    #message { min-height: 24px; margin-bottom: 18px; color: #ff8a8a; }
+
+    .player {
+      aspect-ratio: 16 / 9;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      border: 1px solid #30333d;
+      border-radius: 16px;
+      background: #1b1e27;
+      color: #a9abb5;
+      text-align: center;
+    }
+
+    .player iframe { width: 100%; height: 100%; border: 0; }
+    .player a { color: #fff; font-weight: 700; }
+    .playback-controls { display: flex; justify-content: flex-end; gap: 12px; margin-top: 12px; }
+
+    .content { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+    .sidebar { min-width: 0; padding: 20px; border: 1px solid #30333d; border-radius: 16px; background: #1b1e27; }
+    .sidebar h2 { margin: 0 0 10px; font-size: 20px; }
+    .sidebar p { margin-bottom: 16px; font-size: 14px; }
+    .sidebar input { width: 100%; margin-bottom: 10px; }
+    .sidebar > button { width: 100%; }
+    #suggestion-status { min-height: 22px; margin: 16px 0 0; font-size: 14px; }
+    #suggestions { display: grid; gap: 12px; margin-top: 16px; }
+    .suggestion { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; color: inherit; text-decoration: none; }
+    .suggestion:hover .suggestion-title { text-decoration: underline; }
+    .suggestion img { width: 120px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; }
+    .suggestion-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 14px; font-weight: 700; line-height: 1.35; }
+    .suggestion-channel { display: block; margin-top: 5px; color: #a9abb5; font-size: 12px; }
+
+    @media (max-width: 900px) { .content { grid-template-columns: 1fr; } }
+
+    @media (max-width: 600px) {
+      form { flex-direction: column; }
+      button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Phát video YouTube</h1>
+    <p>Dán đường dẫn video hoặc playlist vào ô bên dưới và nhấn Phát.</p>
+
+    <form id="video-form">
+      <input id="video-url" type="url" inputmode="url" placeholder="https://www.youtube.com/playlist?list=..." aria-label="Đường dẫn video hoặc playlist YouTube" required>
+      <button type="submit">Phát</button>
+    </form>
+
+    <div id="message" role="alert" aria-live="polite"></div>
+    <div class="content">
+      <div>
+        <div id="player" class="player">Video sẽ hiển thị ở đây</div>
+        <div class="playback-controls">
+          <button id="previous-video" type="button" disabled>⏮ Bài trước</button>
+          <button id="next-video" type="button" disabled>Bài tiếp ⏭</button>
+        </div>
+      </div>
+      <aside class="sidebar" aria-label="Video gợi ý">
+        <h2 id="sidebar-title">Video gợi ý</h2>
+        <p id="sidebar-description">Nhập YouTube Data API key để tìm các video gần chủ đề video đang phát. Kết quả không phải gợi ý cá nhân hóa của YouTube.</p>
+        <input id="api-key" type="password" placeholder="YouTube Data API key" aria-label="YouTube Data API key" autocomplete="off">
+        <button id="load-suggestions" type="button">Tải danh sách</button>
+        <p id="suggestion-status" role="status" aria-live="polite">Dán link và phát video để bắt đầu.</p>
+        <div id="suggestions"></div>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    const form = document.getElementById('video-form');
+    const input = document.getElementById('video-url');
+    const message = document.getElementById('message');
+    const player = document.getElementById('player');
+    const previousButton = document.getElementById('previous-video');
+    const nextButton = document.getElementById('next-video');
+    const apiKey = document.getElementById('api-key');
+    const sidebarTitle = document.getElementById('sidebar-title');
+    const sidebarDescription = document.getElementById('sidebar-description');
+    const suggestionStatus = document.getElementById('suggestion-status');
+    const suggestions = document.getElementById('suggestions');
+    let currentVideoId = null;
+    let currentPlaylistId = null;
+    let suggestionRequest = null;
+    let playlistPlayer = null;
+    let playerApiPromise = null;
+
+    function loadPlayerApi() {
+      if (window.YT?.Player) return Promise.resolve();
+      if (!playerApiPromise) {
+        playerApiPromise = new Promise((resolve, reject) => {
+          window.onYouTubeIframeAPIReady = resolve;
+          const script = document.createElement('script');
+          script.src = 'https://www.youtube.com/iframe_api';
+          script.onerror = () => {
+            playerApiPromise = null;
+            reject(new Error('Không tải được bộ điều khiển YouTube.'));
+          };
+          document.head.append(script);
+        });
+      }
+      return playerApiPromise;
+    }
+
+    function getSelection(value) {
+      let url;
+      try {
+        url = new URL(value.trim());
+      } catch {
+        return null;
+      }
+
+      if (!['http:', 'https:'].includes(url.protocol)) return null;
+
+      const host = url.hostname.toLowerCase();
+      const parts = url.pathname.split('/').filter(Boolean);
+      let id = null;
+      let playlistId = null;
+
+      if (host === 'youtu.be' || host === 'www.youtu.be') {
+        id = parts[0];
+        playlistId = url.searchParams.get('list');
+      } else if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com' || host === 'www.youtube-nocookie.com') {
+        if (parts[0] === 'watch') id = url.searchParams.get('v');
+        if (['shorts', 'live', 'embed'].includes(parts[0])) id = parts[1];
+        if (['watch', 'playlist', 'shorts', 'live', 'embed'].includes(parts[0])) playlistId = url.searchParams.get('list');
+      }
+
+      if (/^[a-zA-Z0-9_-]{10,}$/.test(playlistId || '')) return { playlistId };
+      if (/^[a-zA-Z0-9_-]{11}$/.test(id || '')) return { videoId: id };
+      return null;
+    }
+
+    function playVideo(id, playlistId = null) {
+      suggestionRequest?.abort();
+      playlistPlayer?.destroy();
+      playlistPlayer = null;
+      previousButton.disabled = true;
+      nextButton.disabled = true;
+      currentVideoId = playlistId ? null : id;
+      currentPlaylistId = playlistId;
+      sidebarTitle.textContent = playlistId ? 'Các bài trong playlist' : 'Video gợi ý';
+      sidebarDescription.textContent = playlistId
+        ? 'Nhập YouTube Data API key để hiện toàn bộ video trong playlist theo thứ tự.'
+        : 'Nhập YouTube Data API key để tìm các video gần chủ đề video đang phát. Kết quả không phải gợi ý cá nhân hóa của YouTube.';
+      const targetUrl = playlistId
+        ? `https://www.youtube.com/playlist?list=${playlistId}`
+        : `https://www.youtube.com/watch?v=${id}`;
+      input.value = targetUrl;
+      message.textContent = '';
+      if (location.protocol === 'file:') {
+        message.textContent = 'Để phát ngay trên trang, hãy nhấp đúp file mo-trang.bat trong cùng thư mục. Khi mở trực tiếp, hãy dùng liên kết bên dưới.';
+        const link = document.createElement('a');
+        link.href = targetUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = playlistId ? 'Mở playlist trên YouTube' : 'Mở video trên YouTube';
+        player.replaceChildren(link);
+      } else {
+        const iframe = document.createElement('iframe');
+        iframe.src = playlistId
+          ? `https://www.youtube-nocookie.com/embed?listType=playlist&list=${playlistId}&autoplay=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`
+          : `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`;
+        iframe.title = playlistId ? 'Trình phát playlist YouTube' : 'Trình phát video YouTube';
+        iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+        iframe.allowFullscreen = true;
+        player.replaceChildren(iframe);
+        if (playlistId) {
+          loadPlayerApi().then(() => {
+            if (player.firstElementChild !== iframe || currentPlaylistId !== playlistId) return;
+            playlistPlayer = new YT.Player(iframe, {
+              events: {
+                onReady: () => {
+                  if (currentPlaylistId === playlistId && player.contains(iframe)) {
+                    previousButton.disabled = false;
+                    nextButton.disabled = false;
+                  }
+                }
+              }
+            });
+          }).catch(error => { message.textContent = error.message; });
+        }
+      }
+
+      if (apiKey.value.trim()) loadSidebar();
+      else {
+        suggestions.replaceChildren();
+        suggestionStatus.textContent = 'Nhập API key rồi nhấn Tải danh sách.';
+      }
+    }
+
+    async function getApiData(path, params, signal) {
+      const url = new URL(`https://www.googleapis.com/youtube/v3/${path}`);
+      for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+      url.searchParams.set('key', apiKey.value.trim());
+      const response = await fetch(url, { signal });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error?.message || 'Không thể tải dữ liệu từ YouTube.');
+      return data;
+    }
+
+    function loadSidebar() {
+      if (currentPlaylistId) loadPlaylistItems();
+      else loadSuggestions();
+    }
+
+    async function loadPlaylistItems() {
+      if (!apiKey.value.trim()) {
+        suggestionStatus.textContent = 'Vui lòng nhập YouTube Data API key.';
+        return;
+      }
+
+      suggestionRequest?.abort();
+      const request = new AbortController();
+      suggestionRequest = request;
+      suggestions.replaceChildren();
+      suggestionStatus.textContent = 'Đang tải các bài trong playlist...';
+
+      try {
+        let pageToken = '';
+        let count = 0;
+        do {
+          const data = await getApiData('playlistItems', {
+            part: 'snippet', playlistId: currentPlaylistId, maxResults: '50', pageToken
+          }, request.signal);
+
+          for (const item of data.items || []) {
+            const snippet = item.snippet;
+            const videoId = snippet?.resourceId?.videoId;
+            const row = document.createElement(videoId ? 'a' : 'div');
+            row.className = 'suggestion';
+            if (videoId) {
+              row.href = `https://www.youtube.com/watch?v=${videoId}&list=${currentPlaylistId}`;
+              row.target = '_blank';
+              row.rel = 'noopener noreferrer';
+            }
+            const thumbnail = document.createElement('img');
+            thumbnail.src = snippet?.thumbnails?.medium?.url || snippet?.thumbnails?.default?.url || '';
+            thumbnail.alt = '';
+            thumbnail.loading = 'lazy';
+            const details = document.createElement('span');
+            const title = document.createElement('span');
+            title.className = 'suggestion-title';
+            title.textContent = `${++count}. ${snippet?.title || 'Video không khả dụng'}`;
+            const channel = document.createElement('span');
+            channel.className = 'suggestion-channel';
+            channel.textContent = snippet?.videoOwnerChannelTitle || snippet?.channelTitle || '';
+            details.append(title, channel);
+            row.append(thumbnail, details);
+            suggestions.append(row);
+          }
+
+          pageToken = data.nextPageToken || '';
+          suggestionStatus.textContent = pageToken ? `Đã tải ${count} bài, đang tải tiếp...` : `Đã tải ${count} bài.`;
+        } while (pageToken);
+      } catch (error) {
+        if (error.name !== 'AbortError') suggestionStatus.textContent = `Không tải được danh sách: ${error.message}`;
+      }
+    }
+
+    async function loadSuggestions() {
+      if (!currentVideoId) {
+        suggestionStatus.textContent = 'Hãy phát một video trước.';
+        return;
+      }
+      if (!apiKey.value.trim()) {
+        suggestionStatus.textContent = 'Vui lòng nhập YouTube Data API key.';
+        return;
+      }
+
+      suggestionRequest?.abort();
+      const request = new AbortController();
+      suggestionRequest = request;
+      suggestions.replaceChildren();
+      suggestionStatus.textContent = 'Đang tải gợi ý...';
+
+      try {
+        const video = await getApiData('videos', { part: 'snippet', id: currentVideoId }, request.signal);
+        const title = video.items?.[0]?.snippet?.title;
+        if (!title) throw new Error('Không tìm thấy thông tin video này.');
+
+        const results = await getApiData('search', {
+          part: 'snippet', q: title, type: 'video', videoEmbeddable: 'true', maxResults: '12'
+        }, request.signal);
+        const items = (results.items || []).filter(item => item.id?.videoId && item.id.videoId !== currentVideoId).slice(0, 10);
+
+        for (const item of items) {
+          const link = document.createElement('a');
+          link.className = 'suggestion';
+          link.href = `https://www.youtube.com/watch?v=${item.id.videoId}`;
+          const thumbnail = document.createElement('img');
+          thumbnail.src = item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url || '';
+          thumbnail.alt = '';
+          thumbnail.loading = 'lazy';
+          const details = document.createElement('span');
+          const title = document.createElement('span');
+          title.className = 'suggestion-title';
+          title.textContent = item.snippet.title;
+          const channel = document.createElement('span');
+          channel.className = 'suggestion-channel';
+          channel.textContent = item.snippet.channelTitle;
+          details.append(title, channel);
+          link.append(thumbnail, details);
+          link.addEventListener('click', (event) => {
+            event.preventDefault();
+            playVideo(item.id.videoId);
+          });
+          suggestions.append(link);
+        }
+
+        suggestionStatus.textContent = items.length ? '' : 'Không tìm thấy video gợi ý.';
+      } catch (error) {
+        if (error.name !== 'AbortError') suggestionStatus.textContent = `Không tải được gợi ý: ${error.message}`;
+      }
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const selection = getSelection(input.value);
+      if (!selection) {
+        message.textContent = 'Vui lòng nhập đường dẫn video hoặc playlist YouTube hợp lệ.';
+        return;
+      }
+      playVideo(selection.videoId || null, selection.playlistId || null);
+    });
+
+    document.getElementById('load-suggestions').addEventListener('click', loadSidebar);
+    previousButton.addEventListener('click', () => playlistPlayer?.previousVideo());
+    nextButton.addEventListener('click', () => playlistPlayer?.nextVideo());
+  </script>
+</body>
+</html>
