@@ -151,6 +151,50 @@
     let suggestionRequest = null;
     let playlistPlayer = null;
     let playerApiPromise = null;
+    const lastUrlKey = 'ytb:last-url';
+
+    function getSavedValue(key) {
+      try { return localStorage.getItem(key); } catch { return null; }
+    }
+
+    function saveValue(key, value) {
+      try { localStorage.setItem(key, value); } catch {}
+    }
+
+    function getSavedSuggestions(id) {
+      try {
+        const items = JSON.parse(getSavedValue(`ytb:search:${id}`));
+        return Array.isArray(items) ? items : null;
+      } catch { return null; }
+    }
+
+    function showSuggestions(items) {
+      suggestions.replaceChildren();
+      for (const item of items) {
+        if (!/^[a-zA-Z0-9_-]{11}$/.test(item?.videoId || '')) continue;
+        const link = document.createElement('a');
+        link.className = 'suggestion';
+        link.href = `https://www.youtube.com/watch?v=${item.videoId}`;
+        const thumbnail = document.createElement('img');
+        thumbnail.src = item.thumbnail || '';
+        thumbnail.alt = '';
+        thumbnail.loading = 'lazy';
+        const details = document.createElement('span');
+        const title = document.createElement('span');
+        title.className = 'suggestion-title';
+        title.textContent = item.title || '';
+        const channel = document.createElement('span');
+        channel.className = 'suggestion-channel';
+        channel.textContent = item.channelTitle || '';
+        details.append(title, channel);
+        link.append(thumbnail, details);
+        link.addEventListener('click', (event) => {
+          event.preventDefault();
+          playVideo(item.videoId);
+        });
+        suggestions.append(link);
+      }
+    }
 
     function loadPlayerApi() {
       if (window.YT?.Player) return Promise.resolve();
@@ -214,6 +258,7 @@
         ? `https://www.youtube.com/playlist?list=${playlistId}`
         : `https://www.youtube.com/watch?v=${id}`;
       input.value = targetUrl;
+      saveValue(lastUrlKey, targetUrl);
       message.textContent = '';
       if (location.protocol === 'file:') {
         message.textContent = 'Để phát ngay trên trang, hãy nhấp đúp file mo-trang.bat trong cùng thư mục. Khi mở trực tiếp, hãy dùng liên kết bên dưới.';
@@ -226,31 +271,43 @@
       } else {
         const iframe = document.createElement('iframe');
         iframe.src = playlistId
-          ? `https://www.youtube-nocookie.com/embed?listType=playlist&list=${playlistId}&autoplay=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`
-          : `https://www.youtube-nocookie.com/embed/${id}?autoplay=1`;
+          ? `https://www.youtube-nocookie.com/embed/videoseries?listType=playlist&list=${playlistId}&autoplay=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`
+          : `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
         iframe.title = playlistId ? 'Trình phát playlist YouTube' : 'Trình phát video YouTube';
         iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
         iframe.allowFullscreen = true;
         player.replaceChildren(iframe);
-        if (playlistId) {
-          loadPlayerApi().then(() => {
-            if (player.firstElementChild !== iframe || currentPlaylistId !== playlistId) return;
-            playlistPlayer = new YT.Player(iframe, {
-              events: {
-                onReady: () => {
-                  if (currentPlaylistId === playlistId && player.contains(iframe)) {
-                    previousButton.disabled = false;
-                    nextButton.disabled = false;
-                  }
+        loadPlayerApi().then(() => {
+          if (player.firstElementChild !== iframe) return;
+          playlistPlayer = new YT.Player(iframe, {
+            events: {
+              onReady: () => {
+                if (playlistId && currentPlaylistId === playlistId && player.contains(iframe)) {
+                  previousButton.disabled = false;
+                  nextButton.disabled = false;
                 }
+              },
+              onError: (event) => {
+                if (player.contains(iframe)) message.textContent = `YouTube báo lỗi trình phát ${event.data}. Hãy thử mở video trực tiếp trên YouTube.`;
+              },
+              onAutoplayBlocked: () => {
+                if (player.contains(iframe)) message.textContent = 'Trình duyệt chặn tự phát. Hãy nhấn nút Phát trong khung video.';
+              },
+              onStateChange: (event) => {
+                if (event.data === YT.PlayerState.PLAYING && player.contains(iframe) && message.textContent.startsWith('Trình duyệt chặn tự phát')) message.textContent = '';
               }
-            });
-          }).catch(error => { message.textContent = error.message; });
-        }
+            }
+          });
+        }).catch(error => { message.textContent = error.message; });
       }
 
+      const savedSuggestions = playlistId ? null : getSavedSuggestions(id);
+      if (savedSuggestions) {
+        showSuggestions(savedSuggestions);
+        suggestionStatus.textContent = 'Đã tải gợi ý từ bộ nhớ trình duyệt.';
+      }
       if (apiKey.value.trim()) loadSidebar();
-      else {
+      else if (!savedSuggestions) {
         suggestions.replaceChildren();
         suggestionStatus.textContent = 'Nhập API key rồi nhấn Tải danh sách.';
       }
@@ -338,7 +395,7 @@
       suggestionRequest?.abort();
       const request = new AbortController();
       suggestionRequest = request;
-      suggestions.replaceChildren();
+      if (!getSavedSuggestions(currentVideoId)) suggestions.replaceChildren();
       suggestionStatus.textContent = 'Đang tải gợi ý...';
 
       try {
@@ -349,31 +406,17 @@
         const results = await getApiData('search', {
           part: 'snippet', q: title, type: 'video', videoEmbeddable: 'true', maxResults: '12'
         }, request.signal);
-        const items = (results.items || []).filter(item => item.id?.videoId && item.id.videoId !== currentVideoId).slice(0, 10);
-
-        for (const item of items) {
-          const link = document.createElement('a');
-          link.className = 'suggestion';
-          link.href = `https://www.youtube.com/watch?v=${item.id.videoId}`;
-          const thumbnail = document.createElement('img');
-          thumbnail.src = item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url || '';
-          thumbnail.alt = '';
-          thumbnail.loading = 'lazy';
-          const details = document.createElement('span');
-          const title = document.createElement('span');
-          title.className = 'suggestion-title';
-          title.textContent = item.snippet.title;
-          const channel = document.createElement('span');
-          channel.className = 'suggestion-channel';
-          channel.textContent = item.snippet.channelTitle;
-          details.append(title, channel);
-          link.append(thumbnail, details);
-          link.addEventListener('click', (event) => {
-            event.preventDefault();
-            playVideo(item.id.videoId);
-          });
-          suggestions.append(link);
-        }
+        const items = (results.items || [])
+          .filter(item => item.id?.videoId && item.id.videoId !== currentVideoId)
+          .slice(0, 10)
+          .map(item => ({
+            videoId: item.id.videoId,
+            title: item.snippet.title,
+            channelTitle: item.snippet.channelTitle,
+            thumbnail: item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url || ''
+          }));
+        saveValue(`ytb:search:${currentVideoId}`, JSON.stringify(items));
+        showSuggestions(items);
 
         suggestionStatus.textContent = items.length ? '' : 'Không tìm thấy video gợi ý.';
       } catch (error) {
@@ -394,6 +437,20 @@
     document.getElementById('load-suggestions').addEventListener('click', loadSidebar);
     previousButton.addEventListener('click', () => playlistPlayer?.previousVideo());
     nextButton.addEventListener('click', () => playlistPlayer?.nextVideo());
+
+    const lastUrl = getSavedValue(lastUrlKey);
+    const lastSelection = lastUrl && getSelection(lastUrl);
+    if (lastSelection) {
+      input.value = lastUrl;
+      if (lastSelection.videoId) {
+        currentVideoId = lastSelection.videoId;
+        const savedSuggestions = getSavedSuggestions(currentVideoId);
+        if (savedSuggestions) {
+          showSuggestions(savedSuggestions);
+          suggestionStatus.textContent = 'Đã tải gợi ý từ bộ nhớ trình duyệt.';
+        }
+      }
+    }
   </script>
 </body>
 </html>
